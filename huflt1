@@ -1,0 +1,468 @@
+Option Explicit
+
+Private Const CHARSET_SOURCE As String = "shift_jis"
+Private Const CHARSET_TARGET As String = "shift_jis"
+Private Const DIFF_ONLY As Boolean = True
+
+' Initialize main sheet.
+Private Sub Worksheet_Activate()
+    If Len(Me.Range("A1").Value2) = 0 Then SetupMain
+End Sub
+
+Public Sub SetupMain()
+    Me.Range("A1").Value = U("0048 0055 004C 0046 0054 0020 5B9A 7FA9 6BD4 8F03")
+    Me.Range("A3").Value = U("6BD4 8F03 5143 30D5 30A9 30EB 30C0")
+    Me.Range("A4").Value = U("6BD4 8F03 5148 30D5 30A9 30EB 30C0")
+    Me.Range("A8").Value = U("51E6 7406 72B6 6CC1")
+    Me.Columns("A").ColumnWidth = 25
+    Me.Columns("B").ColumnWidth = 85
+    Me.Range("B3:B4").NumberFormat = "@"
+    Me.Range("B3:B4").Interior.Color = RGB(255, 249, 210)
+    With Me.Range("B6")
+        .Value = U("6BD4 8F03 5B9F 884C FF08 30C0 30D6 30EB 30AF 30EA 30C3 30AF FF09")
+        .Interior.Color = RGB(20, 90, 145)
+        .Font.Color = vbWhite
+        .Font.Bold = True
+        .HorizontalAlignment = xlCenter
+        .RowHeight = 30
+    End With
+    Me.Range("A1").Font.Bold = True
+    Me.Range("A1").Font.Size = 16
+End Sub
+
+Private Sub Worksheet_BeforeDoubleClick(ByVal Target As Range, Cancel As Boolean)
+    If Intersect(Target, Me.Range("B6")) Is Nothing Then Exit Sub
+    Cancel = True
+    Main
+End Sub
+
+' Run comparison.
+Public Sub Main()
+    Dim fs As Object, servers As Object, folder As Object, subFolder As Object
+    Dim root7 As String, root8 As String, server As Variant, typ As Variant
+    Dim listWs As Worksheet, detailWs As Worksheet
+    Dim oldScreen As Boolean, oldEvents As Boolean, oldStatus As Variant
+    Dim errors As Long, started As Boolean, msg As String
+    oldScreen = Application.ScreenUpdating
+    oldEvents = Application.EnableEvents
+    oldStatus = Application.StatusBar
+    On Error GoTo Failed
+
+    root7 = Trim$(CStr(Me.Range("B3").Value2))
+    root8 = Trim$(CStr(Me.Range("B4").Value2))
+    Set fs = CreateObject("Scripting.FileSystemObject")
+    If Len(root7) = 0 Or Len(root8) = 0 Then
+        MsgBox U("6BD4 8F03 5BFE 8C61 30D5 30A9 30EB 30C0 3092 5165 529B 3057 3066 304F 3060 3055 3044 3002"), vbExclamation
+        Exit Sub
+    End If
+    If Not fs.FolderExists(root7) Or Not fs.FolderExists(root8) Then
+        MsgBox U("6307 5B9A 30D5 30A9 30EB 30C0 304C 5B58 5728 3057 307E 305B 3093 3002"), vbExclamation
+        Exit Sub
+    End If
+    root7 = fs.GetFolder(root7).Path
+    root8 = fs.GetFolder(root8).Path
+    If StrComp(root7, root8, vbTextCompare) = 0 Then
+        MsgBox U("7570 306A 308B 30D5 30A9 30EB 30C0 3092 6307 5B9A 3057 3066 304F 3060 3055 3044 3002"), vbExclamation
+        Exit Sub
+    End If
+
+    Set servers = NewDict(vbTextCompare)
+    Set folder = fs.GetFolder(root7)
+    For Each subFolder In folder.SubFolders
+        If Not servers.Exists(subFolder.Name) Then servers.Add subFolder.Name, True
+    Next
+    Set folder = fs.GetFolder(root8)
+    For Each subFolder In folder.SubFolders
+        If Not servers.Exists(subFolder.Name) Then servers.Add subFolder.Name, True
+    Next
+    If servers.Count = 0 Then
+        MsgBox U("30B5 30FC 30D0 30FC 30D5 30A9 30EB 30C0 304C 5B58 5728 3057 307E 305B 3093 3002"), vbExclamation
+        Exit Sub
+    End If
+
+    If MsgBox(U("65E2 5B58 306E 6BD4 8F03 7D50 679C 3092 4E0A 66F8 304D 3057 307E 3059 3002 5B9F 884C 3057 307E 3059 304B FF1F"), _
+              vbYesNo + vbQuestion) <> vbYes Then Exit Sub
+    started = True
+    Application.ScreenUpdating = False
+    Application.EnableEvents = False
+    Me.Range("B8").Value = U("51E6 7406 4E2D")
+
+    Set listWs = PrepareSheet(U("0049 0044 6BD4 8F03 4E00 89A7"), Array(U("30B5 30FC 30D0 30FC 540D"), U("5B9A 7FA9 7A2E 5225"), _
+        "ID", U("6BD4 8F03 5143"), U("6BD4 8F03 5148"), U("6BD4 8F03 7D50 679C"), U("76F8 9055 9805 76EE 6570"), U("5099 8003")))
+
+    For Each typ In Array("SND", "RCV", "JOB")
+        Set detailWs = PrepareSheet(CStr(typ) & U("6BD4 8F03 660E 7D30"), _
+            Array(U("30B5 30FC 30D0 30FC 540D"), "ID", U("9805 76EE 540D"), U("6BD4 8F03 5143"), U("6BD4 8F03 5148"), U("6BD4 8F03 7D50 679C")))
+        For Each server In servers.Keys
+            Application.StatusBar = CStr(server) & " / " & CStr(typ)
+            ComparePair fs, root7, root8, CStr(server), CStr(typ), _
+                        listWs, detailWs, errors
+        Next
+        FormatResult detailWs, 6, 6
+        detailWs.Columns("D:E").ColumnWidth = 48
+        detailWs.Columns("D:E").WrapText = True
+    Next
+    FormatResult listWs, 8, 6
+    listWs.Columns("H").ColumnWidth = 65
+    listWs.Columns("H").WrapText = True
+    If errors = 0 Then
+        msg = U("6BD4 8F03 304C 5B8C 4E86 3057 307E 3057 305F 3002")
+    Else
+        msg = U("6BD4 8F03 5B8C 4E86 FF08 8981 78BA 8A8D 0020") & errors & U("0020 30D5 30A1 30A4 30EB 7D44 FF09 3002 0049 0044 6BD4 8F03 4E00 89A7 306E 5099 8003 3092 78BA 8A8D 3057 3066 304F 3060 3055 3044 3002")
+    End If
+    Me.Range("B8").Value = msg
+    GoTo Cleanup
+
+Failed:
+    msg = U("51E6 7406 30A8 30E9 30FC 003A 0020") & Err.Description
+    If started Then Me.Range("B8").Value = U("4E2D 65AD FF1A 7D50 679C 672A 5B8C 6210")
+Cleanup:
+    Application.ScreenUpdating = oldScreen
+    Application.EnableEvents = oldEvents
+    Application.StatusBar = oldStatus
+    If Len(msg) > 0 Then MsgBox msg, vbInformation
+End Sub
+
+' Compare a file pair.
+Private Sub ComparePair(ByVal fs As Object, ByVal root7 As String, _
+    ByVal root8 As String, ByVal server As String, ByVal typ As String, _
+    ByVal listWs As Worksheet, _
+    ByVal detailWs As Worksheet, ByRef errors As Long)
+
+    Dim p7 As String, p8 As String, fileName As String
+    Dim d7 As Object, d8 As Object, ids As Object, a As Object, b As Object
+    Dim id As Variant, has7 As Boolean, has8 As Boolean, exists7 As Boolean, exists8 As Boolean
+    Dim e7 As String, e8 As String, note As String, s As String
+    Dim diff As Long
+    Dim listRows As New Collection, detailRows As New Collection
+
+    fileName = server & "_" & LCase$(typ) & ".txt"
+    p7 = fs.BuildPath(fs.BuildPath(root7, server), fileName)
+    p8 = fs.BuildPath(fs.BuildPath(root8, server), fileName)
+    Set d7 = NewDict()
+    Set d8 = NewDict()
+    exists7 = fs.FileExists(p7)
+    exists8 = fs.FileExists(p8)
+
+    If exists7 Then
+        Set d7 = LoadDefs(p7, typ, CHARSET_SOURCE, e7)
+    Else
+        note = U("6BD4 8F03 5143 0020 30D5 30A1 30A4 30EB 306A 3057")
+    End If
+    If exists8 Then
+        Set d8 = LoadDefs(p8, typ, CHARSET_TARGET, e8)
+    Else
+        note = JoinNote(note, U("6BD4 8F03 5148 0020 30D5 30A1 30A4 30EB 306A 3057"))
+    End If
+    If Len(e7) > 0 Then note = JoinNote(note, U("6BD4 8F03 5143 003A 0020") & e7)
+    If Len(e8) > 0 Then note = JoinNote(note, U("6BD4 8F03 5148 003A 0020") & e8)
+
+    If Len(note) > 0 Then
+        errors = errors + 1
+        listRows.Add Array(server, typ, "-", "-", "-", U("6BD4 8F03 4E0D 53EF"), "-", note)
+    End If
+    Set ids = UnionKeys(d7, d8)
+    For Each id In ids.Keys
+        has7 = d7.Exists(id)
+        has8 = d8.Exists(id)
+        diff = 0
+        If Len(e7) > 0 Or Len(e8) > 0 Or Not exists7 Or Not exists8 Then
+            s = U("6BD4 8F03 4E0D 53EF")
+            listRows.Add Array(server, typ, CStr(id), Presence(has7, exists7, e7), _
+                Presence(has8, exists8, e8), s, "-", note)
+        Else
+            If has7 And has8 Then
+                Set a = d7(id)
+                Set b = d8(id)
+                diff = CompareParams(server, CStr(id), a, b, detailRows)
+                If diff = 0 Then
+                    s = U("4E00 81F4")
+                Else
+                    s = U("5DEE 7570 3042 308A")
+                End If
+            ElseIf has7 Then
+                s = U("6BD4 8F03 5143 306E 307F")
+            Else
+                s = U("6BD4 8F03 5148 306E 307F")
+            End If
+            listRows.Add Array(server, typ, CStr(id), Presence(has7, True, ""), _
+                Presence(has8, True, ""), s, IIf(has7 And has8, diff, "-"), "")
+        End If
+        If detailRows.Count >= 5000 Then
+            AppendRows detailWs, detailRows, 6
+            Set detailRows = New Collection
+        End If
+        If listRows.Count >= 5000 Then
+            AppendRows listWs, listRows, 8
+            Set listRows = New Collection
+        End If
+    Next
+    AppendRows detailWs, detailRows, 6
+    AppendRows listWs, listRows, 8
+
+End Sub
+
+' Read definition file.
+Private Function LoadDefs(ByVal path As String, ByVal typ As String, _
+    ByVal charset As String, ByRef errMsg As String) As Object
+    Dim st As Object, txt As String, d As Object
+    On Error GoTo Failed
+    Set d = NewDict()
+    Set st = CreateObject("ADODB.Stream")
+    st.Type = 2
+    st.charset = charset
+    st.Open
+    st.LoadFromFile path
+    txt = st.ReadText(-1)
+    st.Close
+    If Left$(txt, 1) = ChrW(&HFEFF) Then txt = Mid$(txt, 2)
+    Set d = ParseDefs(txt, typ)
+    Set LoadDefs = d
+    Exit Function
+Failed:
+    errMsg = Err.Description
+    On Error Resume Next
+    If Not st Is Nothing Then st.Close
+    Set LoadDefs = NewDict()
+End Function
+
+' Parse IDs and fields.
+Private Function ParseDefs(ByVal txt As String, ByVal typ As String) As Object
+    Dim d As Object, item As Object, lines As Variant
+    Dim i As Long, raw As String, trimmedLine As String, key As String, fieldValue As String, id As String
+    Dim header As String, eq As Long, inJob As Boolean, jobText As String, jobLines As Long
+    Set d = NewDict()
+    Select Case typ
+        Case "SND": header = "SNDFILE"
+        Case "RCV": header = "RCVFILE"
+        Case "JOB": header = "JOB"
+        Case Else: Err.Raise vbObjectError + 100, , U("4E0D 660E 306A 5B9A 7FA9 7A2E 5225")
+    End Select
+    txt = Replace(Replace(txt, vbCrLf, vbLf), vbCr, vbLf)
+    lines = Split(txt, vbLf)
+    For i = LBound(lines) To UBound(lines)
+        raw = CStr(lines(i))
+        trimmedLine = Trim$(raw)
+        If inJob Then
+            If trimmedLine = "DEFEND" Then
+                item.Add "JOB DEF", jobText
+                inJob = False
+            Else
+                If jobLines > 0 Then jobText = jobText & vbLf
+                jobText = jobText & raw
+                jobLines = jobLines + 1
+            End If
+        ElseIf Len(trimmedLine) = 0 Or Left$(trimmedLine, 1) = "#" Then
+            ' Skip comments and empty lines.
+        ElseIf trimmedLine = "END" Then
+            If item Is Nothing Then GoTo BadLine
+            If typ = "JOB" Then
+                If Not item.Exists("JOB DEF") Then GoTo BadLine
+            End If
+            If d.Exists(id) Then
+                Err.Raise vbObjectError + 101, , U("0049 0044 91CD 8907 003A 0020") & id
+            End If
+            d.Add id, item
+            Set item = Nothing
+            id = ""
+        ElseIf trimmedLine = "JOB DEF" Then
+            If typ <> "JOB" Or item Is Nothing Then GoTo BadLine
+            If item.Exists("JOB DEF") Then GoTo BadLine
+            inJob = True
+            jobText = ""
+            jobLines = 0
+        Else
+            eq = InStr(1, raw, "=", vbBinaryCompare)
+            If eq = 0 Then GoTo BadLine
+            key = Trim$(Left$(raw, eq - 1))
+            fieldValue = Mid$(raw, eq + 1)
+            If Len(key) = 0 Then GoTo BadLine
+            If key = header Then
+                If Not item Is Nothing Then GoTo BadLine
+                id = Trim$(fieldValue)
+                If Len(id) = 0 Then GoTo BadLine
+                Set item = NewDict()
+            Else
+                If item Is Nothing Then GoTo BadLine
+                If item.Exists(key) Then
+                    Err.Raise vbObjectError + 102, , U("9805 76EE 91CD 8907 003A 0020") & id & " / " & key
+                End If
+                item.Add key, fieldValue
+            End If
+        End If
+    Next
+    If inJob Or Not item Is Nothing Then GoTo BadLine
+    Set ParseDefs = d
+    Exit Function
+BadLine:
+    Err.Raise vbObjectError + 103, , U("5B9A 7FA9 5F62 5F0F 4E0D 6B63 003A 0020") & CStr(i + 1) & U("0020 884C 76EE")
+End Function
+
+' Compare fields.
+Private Function CompareParams(ByVal server As String, ByVal id As String, _
+    ByVal a As Object, ByVal b As Object, ByVal rows As Collection) As Long
+    Dim keys As Object, k As Variant, x As String, y As String, result As String
+    Dim hasA As Boolean, hasB As Boolean, differences As Long
+    Set keys = UnionKeys(a, b)
+    For Each k In keys.Keys
+        hasA = a.Exists(k): hasB = b.Exists(k)
+        x = "": y = ""
+        If hasA Then x = CStr(a(k))
+        If hasB Then y = CStr(b(k))
+        If Not hasA Then
+            result = U("6BD4 8F03 5148 306E 307F")
+        ElseIf Not hasB Then
+            result = U("6BD4 8F03 5143 306E 307F")
+        ElseIf StrComp(x, y, vbBinaryCompare) <> 0 Then
+            result = U("5024 76F8 9055")
+        Else
+            result = U("4E00 81F4")
+        End If
+        If result <> U("4E00 81F4") Then differences = differences + 1
+        If Not DIFF_ONLY Or result <> U("4E00 81F4") Then
+            rows.Add Array(server, id, CStr(k), DisplayValue(CStr(k), hasA, x), _
+                DisplayValue(CStr(k), hasB, y), result)
+        End If
+    Next
+    CompareParams = differences
+End Function
+
+Private Function DisplayValue(ByVal key As String, ByVal present As Boolean, _
+    ByVal v As String) As String
+    If Not present Then
+        DisplayValue = U("FF08 9805 76EE 306A 3057 FF09")
+    ElseIf Len(v) = 0 Then
+        DisplayValue = U("FF08 7A7A 5024 FF09")
+    ElseIf UCase$(key) = "PASSWORD" Then
+        DisplayValue = "********"
+    Else
+        DisplayValue = v
+    End If
+End Function
+
+Private Function Presence(ByVal present As Boolean, ByVal readable As Boolean, _
+    ByVal errMsg As String) As String
+    If Not readable Or Len(errMsg) > 0 Then
+        Presence = U("672A 78BA 8A8D")
+    ElseIf present Then
+        Presence = U("25CB")
+    Else
+        Presence = U("00D7")
+    End If
+End Function
+
+Private Function JoinNote(ByVal a As String, ByVal b As String) As String
+    If Len(a) = 0 Then
+        JoinNote = b
+    Else
+        JoinNote = a & " / " & b
+    End If
+End Function
+
+Private Function NewDict(Optional ByVal mode As Long = vbBinaryCompare) As Object
+    Dim d As Object
+    Set d = CreateObject("Scripting.Dictionary")
+    d.CompareMode = mode
+    Set NewDict = d
+End Function
+
+Private Function UnionKeys(ByVal a As Object, ByVal b As Object) As Object
+    Dim d As Object, k As Variant
+    Set d = NewDict()
+    For Each k In a.Keys
+        d.Add k, True
+    Next
+    For Each k In b.Keys
+        If Not d.Exists(k) Then d.Add k, True
+    Next
+    Set UnionKeys = d
+End Function
+
+' Prepare output sheet.
+Private Function PrepareSheet(ByVal sheetName As String, ByVal headers As Variant) As Worksheet
+    Dim ws As Worksheet, i As Long
+    On Error Resume Next
+    Set ws = Me.Parent.Worksheets(sheetName)
+    On Error GoTo 0
+    If ws Is Nothing Then
+        Set ws = Me.Parent.Worksheets.Add(After:=Me.Parent.Worksheets(Me.Parent.Worksheets.Count))
+        ws.Name = sheetName
+    Else
+        If ws.AutoFilterMode Then ws.AutoFilterMode = False
+        ws.Cells.Clear
+    End If
+    For i = LBound(headers) To UBound(headers)
+        ws.Cells(1, i + 1).Value2 = headers(i)
+    Next
+    Set PrepareSheet = ws
+End Function
+
+' Write rows in batches.
+Private Sub AppendRows(ByVal ws As Worksheet, ByVal rows As Collection, ByVal cols As Long)
+    Dim data() As Variant, item As Variant, i As Long, j As Long, first As Long
+    If rows.Count = 0 Then Exit Sub
+    first = ws.Cells(ws.Rows.Count, 1).End(xlUp).Row + 1
+    If first + rows.Count - 1 > ws.Rows.Count Then
+        Err.Raise vbObjectError + 104, , ws.Name & U("0020 306E 6700 5927 884C 6570 3092 8D85 3048 307E 3057 305F 3002")
+    End If
+    ReDim data(1 To rows.Count, 1 To cols)
+    For i = 1 To rows.Count
+        item = rows(i)
+        For j = 1 To cols
+            If VarType(item(j - 1)) = vbString Then
+                If Len(item(j - 1)) > 32767 Then
+                    Err.Raise vbObjectError + 105, , U("30BB 30EB 306E 6700 5927 6587 5B57 6570 3092 8D85 3048 307E 3057 305F 3002")
+                End If
+                data(i, j) = "'" & CStr(item(j - 1))
+            Else
+                data(i, j) = item(j - 1)
+            End If
+        Next
+    Next
+    ws.Cells(first, 1).Resize(rows.Count, cols).Value2 = data
+End Sub
+
+' Format output.
+Private Sub FormatResult(ByVal ws As Worksheet, ByVal cols As Long, ByVal statusCol As Long)
+    Dim last As Long, rg As Range, fc As FormatCondition, j As Long
+    last = ws.Cells(ws.Rows.Count, 1).End(xlUp).Row
+    Set rg = ws.Range(ws.Cells(1, 1), ws.Cells(last, cols))
+    With rg
+        .VerticalAlignment = xlTop
+        .AutoFilter
+    End With
+    With ws.Cells(1, 1).Resize(1, cols)
+        .Interior.Color = RGB(25, 64, 100)
+        .Font.Color = vbWhite
+        .Font.Bold = True
+        .RowHeight = 24
+    End With
+    For j = 1 To cols
+        ws.Columns(j).AutoFit
+        If ws.Columns(j).ColumnWidth < 12 Then ws.Columns(j).ColumnWidth = 12
+        If ws.Columns(j).ColumnWidth > 60 Then ws.Columns(j).ColumnWidth = 60
+    Next
+    If statusCol > 0 And last > 1 Then
+        Set rg = ws.Cells(2, statusCol).Resize(last - 1, 1)
+        Set fc = rg.FormatConditions.Add(Type:=xlCellValue, _
+            Operator:=xlEqual, Formula1:="=" & Chr$(34) & U("4E00 81F4") & Chr$(34))
+        fc.Interior.Color = RGB(221, 242, 220)
+        Set fc = rg.FormatConditions.Add(Type:=xlCellValue, _
+            Operator:=xlNotEqual, Formula1:="=" & Chr$(34) & U("4E00 81F4") & Chr$(34))
+        fc.Interior.Color = RGB(255, 226, 183)
+    End If
+    ws.Activate
+    ActiveWindow.FreezePanes = False
+    ActiveWindow.SplitColumn = 0
+    ActiveWindow.SplitRow = 1
+    ActiveWindow.FreezePanes = True
+    Me.Activate
+End Sub
+
+' Decode Unicode labels from ASCII-safe hexadecimal code points.
+Private Function U(ByVal codes As String) As String
+    Dim part As Variant
+    For Each part In Split(codes, " ")
+        U = U & ChrW(CLng("&H" & CStr(part)))
+    Next
+End Function
